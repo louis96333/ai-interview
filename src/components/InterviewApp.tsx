@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import ReportCard, { scoreTone } from "@/components/ReportCard";
+import { getApiKey, openApiKeySettings, useApiKey } from "@/lib/apiKeyStore";
 import {
+  API_KEY_HEADER,
   DEFAULT_QUESTIONS,
   MAX_QUESTIONS,
   MIN_QUESTIONS,
@@ -39,6 +41,10 @@ export default function InterviewApp() {
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 金鑰缺少或無效時，錯誤訊息旁顯示「前往設定」
+  const [keyProblem, setKeyProblem] = useState(false);
+  const apiKey = useApiKey();
+  const hasKey = Boolean(apiKey);
   // 失敗時保留要重送的對話紀錄
   const [pendingHistory, setPendingHistory] = useState<Message[] | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -56,15 +62,17 @@ export default function InterviewApp() {
   async function callInterview(nextHistory: Message[]) {
     setLoading(true);
     setError(null);
+    setKeyProblem(false);
     setPendingHistory(null);
     try {
       const res = await fetch("/interview", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", [API_KEY_HEADER]: getApiKey() },
         body: JSON.stringify({ jobDescription, totalQuestions, history: nextHistory }),
       });
-      const data = (await res.json()) as InterviewResponse | { error: string };
+      const data = (await res.json()) as InterviewResponse | { error: string; code?: string };
       if (!res.ok || "error" in data) {
+        if (res.status === 401) setKeyProblem(true);
         throw new Error("error" in data ? data.error : "發生錯誤，請稍後再試");
       }
       if (data.type === "question") {
@@ -83,6 +91,7 @@ export default function InterviewApp() {
 
   function startInterview() {
     if (!jobDescription.trim() || loading) return;
+    if (!getApiKey()) return openApiKeySettings();
     setStage("interview");
     setHistory([]);
     callInterview([]);
@@ -103,6 +112,7 @@ export default function InterviewApp() {
     setAnswer("");
     setEvaluation(null);
     setError(null);
+    setKeyProblem(false);
     setPendingHistory(null);
   }
 
@@ -152,6 +162,24 @@ export default function InterviewApp() {
               貼上職缺描述，面試官會依內容出題，並根據你的回答追問。
             </p>
 
+            {apiKey === "" && (
+              <div className="mt-8 flex flex-col gap-4 rounded-2xl border border-accent/30 bg-accent/[0.07] p-5 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <div className="font-semibold text-stone-100">先設定你的 OpenAI API Key</div>
+                  <p className="mt-1 text-sm text-stone-400">
+                    本服務採自備金鑰（BYOK），金鑰只會存在你的瀏覽器。
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={openApiKeySettings}
+                  className="shrink-0 rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-ink transition hover:bg-accent-soft"
+                >
+                  設定 API Key
+                </button>
+              </div>
+            )}
+
             <div className="mt-8 rounded-2xl border border-line bg-panel/80 p-6 backdrop-blur sm:p-7">
               <label htmlFor="jd" className="text-sm font-semibold text-stone-200">
                 職缺描述
@@ -193,7 +221,8 @@ export default function InterviewApp() {
                 <span className="text-xs text-stone-500">共 {totalQuestions} 題，答完即產生評估報告</span>
                 <button
                   onClick={startInterview}
-                  disabled={!jobDescription.trim() || loading}
+                  disabled={!jobDescription.trim() || loading || !hasKey}
+                  title={hasKey ? undefined : "請先設定 API Key"}
                   className={primaryButton}
                 >
                   開始面試 →
@@ -282,14 +311,24 @@ export default function InterviewApp() {
             {error && (
               <div className="mt-6 flex items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-5 py-4 text-sm text-rose-200">
                 <span>{error}</span>
-                {pendingHistory && (
-                  <button
-                    onClick={() => callInterview(pendingHistory)}
-                    className="shrink-0 rounded-full border border-rose-400/40 px-4 py-1.5 font-medium transition hover:bg-rose-400/10"
-                  >
-                    重試
-                  </button>
-                )}
+                <div className="flex shrink-0 gap-2">
+                  {keyProblem && (
+                    <button
+                      onClick={openApiKeySettings}
+                      className="rounded-full border border-rose-400/40 px-4 py-1.5 font-medium transition hover:bg-rose-400/10"
+                    >
+                      前往設定
+                    </button>
+                  )}
+                  {pendingHistory && (
+                    <button
+                      onClick={() => callInterview(pendingHistory)}
+                      className="rounded-full border border-rose-400/40 px-4 py-1.5 font-medium transition hover:bg-rose-400/10"
+                    >
+                      重試
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 

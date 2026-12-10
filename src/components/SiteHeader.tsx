@@ -1,5 +1,6 @@
 import Link from "next/link";
 import Logo from "./Logo";
+import { ApiKeyButton } from "./ApiKeySettings";
 
 const NAV = [
   { href: "/#features", label: "產品功能" },
@@ -20,12 +21,15 @@ export default function SiteHeader() {
             </Link>
           ))}
         </nav>
-        <Link
-          href="/practice"
-          className="rounded-full bg-stone-100 px-4 py-2 text-sm font-semibold text-ink transition hover:bg-accent"
-        >
-          開始練習 →
-        </Link>
+        <div className="flex items-center gap-2">
+          <ApiKeyButton />
+          <Link
+            href="/practice"
+            className="rounded-full bg-stone-100 px-4 py-2 text-sm font-semibold text-ink transition hover:bg-accent"
+          >
+            開始練習 →
+          </Link>
+        </div>
       </div>
     </header>
   );

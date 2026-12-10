@@ -1,5 +1,8 @@
 // 前後端共用的面試資料型別
 
+/** 使用者自備的 OpenAI API Key 透過這個 header 傳給 /interview */
+export const API_KEY_HEADER = "x-openai-api-key";
+
 export const MIN_QUESTIONS = 1;
 export const MAX_QUESTIONS = 10;
 export const DEFAULT_QUESTIONS = 3;

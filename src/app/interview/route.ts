@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import {
+  API_KEY_HEADER,
   MAX_QUESTIONS,
   MIN_QUESTIONS,
   type Evaluation,
@@ -7,11 +8,11 @@ import {
   type Message,
 } from "@/lib/interview";
 
-const MODEL = process.env.OPENAI_MODEL || "gpt-6.2-sol";
+const MODEL = "gpt-6.2-sol";
 const MAX_JD_LENGTH = 8000;
 const MAX_MESSAGE_LENGTH = 4000;
 
-const client = new OpenAI(); // 從 OPENAI_API_KEY 讀取金鑰
+const MAX_API_KEY_LENGTH = 512;
 
 const LANGUAGE_RULE =
   "請使用與職缺描述相同的語言進行面試；若職缺描述為中文，請使用繁體中文。";
@@ -103,6 +104,7 @@ function formatTranscript(history: Message[]) {
 }
 
 async function generateQuestion(
+  client: OpenAI,
   jobDescription: string,
   history: Message[],
   totalQuestions: number,
@@ -140,7 +142,7 @@ async function generateQuestion(
   return { question: question.trim(), questionNumber };
 }
 
-async function generateEvaluation(jobDescription: string, history: Message[]) {
+async function generateEvaluation(client: OpenAI, jobDescription: string, history: Message[]) {
   const instructions = [
     "你是一位資深面試官，面試已結束。請依據職缺描述，客觀評估應徵者在每一題的回答。",
     "評分標準：回答是否切題、是否有具體實例與細節、專業深度、表達的條理。",
@@ -173,8 +175,19 @@ async function generateEvaluation(jobDescription: string, history: Message[]) {
 }
 
 export async function POST(request: Request) {
-  if (!process.env.OPENAI_API_KEY) {
-    return Response.json({ error: "伺服器未設定 OPENAI_API_KEY" }, { status: 500 });
+  // BYOK：金鑰由使用者在瀏覽器設定，每次請求透過 header 帶上；伺服器不保存、不記錄
+  const apiKey = request.headers.get(API_KEY_HEADER)?.trim() ?? "";
+  if (!apiKey) {
+    return Response.json(
+      { error: "請先在「API Key 設定」中輸入你的 OpenAI API Key", code: "missing_api_key" },
+      { status: 401 },
+    );
+  }
+  if (apiKey.length > MAX_API_KEY_LENGTH || /\s/.test(apiKey)) {
+    return Response.json(
+      { error: "API Key 格式不正確，請重新設定", code: "invalid_api_key" },
+      { status: 401 },
+    );
   }
 
   let body: { jobDescription?: unknown; totalQuestions?: unknown; history?: unknown };
@@ -204,14 +217,17 @@ export async function POST(request: Request) {
   const history = validateHistory(body.history ?? [], totalQuestions);
   if (typeof history === "string") return badRequest(history);
 
+  const client = new OpenAI({ apiKey, maxRetries: 1 });
+
   try {
     const answered = history.length / 2;
     let result: InterviewResponse;
 
     if (answered >= totalQuestions) {
-      result = { type: "evaluation", evaluation: await generateEvaluation(jobDescription, history) };
+      result = { type: "evaluation", evaluation: await generateEvaluation(client, jobDescription, history) };
     } else {
       const { question, questionNumber } = await generateQuestion(
+        client,
         jobDescription,
         history,
         totalQuestions,
@@ -221,7 +237,35 @@ export async function POST(request: Request) {
 
     return Response.json(result);
   } catch (err) {
-    console.error("[/interview] OpenAI 呼叫失敗：", err);
-    return Response.json({ error: "AI 面試官暫時無法回應，請稍後再試" }, { status: 502 });
+    return openAIErrorResponse(err);
   }
+}
+
+/** 把 OpenAI 的錯誤轉成給使用者看得懂的訊息（只記錄狀態碼與訊息，不記錄金鑰） */
+function openAIErrorResponse(err: unknown) {
+  if (err instanceof OpenAI.APIError) {
+    // 只記狀態碼與錯誤代碼：OpenAI 的錯誤訊息可能帶有部分金鑰
+    console.error(`[/interview] OpenAI 錯誤 ${err.status ?? "-"} (${err.code ?? "no-code"})`);
+    if (err.status === 401) {
+      return Response.json(
+        { error: "OpenAI 拒絕了這組 API Key，請確認金鑰是否正確或已被撤銷", code: "invalid_api_key" },
+        { status: 401 },
+      );
+    }
+    if (err.status === 403 || err.status === 404) {
+      return Response.json(
+        { error: `這組 API Key 無法使用 ${MODEL} 模型，請確認帳號權限`, code: "model_unavailable" },
+        { status: 403 },
+      );
+    }
+    if (err.status === 429) {
+      return Response.json(
+        { error: "這組 API Key 的額度不足或請求過於頻繁，請檢查 OpenAI 帳戶餘額後再試", code: "rate_limited" },
+        { status: 429 },
+      );
+    }
+  } else {
+    console.error("[/interview] 產生內容失敗：", err instanceof Error ? err.message : err);
+  }
+  return Response.json({ error: "AI 面試官暫時無法回應，請稍後再試" }, { status: 502 });
 }
